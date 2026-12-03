@@ -129,6 +129,8 @@ input:focus-visible,select:focus-visible,textarea:focus-visible,button:focus-vis
 .grid3{display:grid;grid-template-columns:repeat(3,1fr);gap:10px}
 .seg{display:grid;grid-auto-flow:column;grid-auto-columns:1fr;background:var(--surface-2);border:1px solid var(--line);border-radius:10px;padding:3px;gap:3px}
 .seg button{border:0;background:none;padding:8px 6px;border-radius:8px;font-size:14px;font-weight:600;color:var(--muted);cursor:pointer}
+.modeseg{margin-bottom:2px}.modeseg button{font-size:12px;padding:8px 2px;line-height:1.15}
+.chk{display:flex;gap:8px;align-items:flex-start;font-size:13px;color:var(--muted);margin:8px 0}.chk input{margin-top:2px}
 .seg button.on{background:var(--surface);color:var(--accent);box-shadow:0 1px 2px rgb(0 0 0 / .08)}
 .calc{display:flex;justify-content:space-between;align-items:baseline;gap:10px;padding:10px 12px;border-radius:10px;background:var(--accent-soft);color:var(--accent);font-size:14px}
 .calc b{font-family:var(--f-display);font-size:20px;font-weight:700}
@@ -433,14 +435,20 @@ function normEx(e){
 }
 var DATE_RE=/^\d{4}-\d{2}-\d{2}$/;
 var LS_KEY='releve-calorique-v1';
-var APP_VERSION='1.10 (bilan : déficit sous 0)';
+var APP_VERSION='1.11 (modes, digestion par macros, marge par mode)';
 
 function uid(){return Math.random().toString(36).slice(2,10);}
 function getFood(k){if(FOOD[k])return FOOD[k];var c=(S&&S.profile&&S.profile.customFoods||[]).filter(function(f){return f.k===k;})[0];return c||null;}
 function allFoods(){return ((S&&S.profile&&S.profile.customFoods)||[]).concat(FOODS);}
 function mk(k,q){var f=getFood(k);return {id:uid(),k:k,n:f.n,u:f.u,v:f.v.slice(),q:q};}
+var MODE_LIST=[['seche','Sèche'],['maintien','Maintien'],['lean','Masse maîtrisée'],['masse','Prise de masse']];
+var LIFE=1.1; /* vie quotidienne hors digestion : la digestion est calculée à part, d'après les macros */
+function defaultModes(dmin,dmax){
+  /* min et max : écart visé en déficit (+ = déficit, − = surplus). pct : marge en %. sens : +1 compte plus de kcal mangées, −1 moins, 0 aucune */
+  return {seche:{min:dmin,max:dmax,pct:5,sens:1},maintien:{min:-150,max:150,pct:0,sens:0},lean:{min:-300,max:-150,pct:5,sens:-1},masse:{min:-500,max:-300,pct:5,sens:-1}};
+}
 function defaultProfile(){
-  return {age:23,height:177,weight:85,sex:'h',baseFix:2000,floor:73,defMin:1000,defMax:1500,protMin:130,protMax:150,
+  return {age:23,height:177,weight:85,sex:'h',baseFix:2000,floor:73,defMin:1000,defMax:1500,protMin:130,protMax:150,mode:'seche',tefInBase:false,modes:defaultModes(1000,1500),
     templates:[{id:uid(),n:'Mon repas type',items:[mk('poulet',150),mk('oeuf',2),mk('pates',40),mk('lentilles_s',50),mk('poivron',100),mk('courgette',100),mk('brocolis',100),mk('haricots',150)]}],
     program:[{t:'pompes',s:3,r:12,load:0},{t:'squats',s:3,r:15,load:0},{t:'gainage',s:3,r:45,load:0},{t:'fentes',s:3,r:20,load:0}],
     customFoods:[]};
@@ -470,6 +478,15 @@ function normProfile(p){
   if(Array.isArray(p.templates))o.templates=p.templates.map(function(t){return {id:t.id||uid(),n:String(t.n||'Repas type'),items:(t.items||[]).map(normItem)};});
   if(Array.isArray(p.customFoods))o.customFoods=p.customFoods.filter(function(f){return f&&f.k;}).map(function(f){var c={k:String(f.k),n:String(f.n||'Produit'),u:f.u==='pc'?'pc':'g',v:(f.v||[]).map(function(x){return num(x);}).concat([0,0,0,0,0]).slice(0,5),custom:true};if(f.bc)c.bc=String(f.bc);if(f.quick)c.quick=true;return c;});
   if(Array.isArray(p.program))o.program=p.program.map(normEx);
+  o.tefInBase=!!p.tefInBase;
+  o.modes=defaultModes(o.defMin,o.defMax);
+  if(p.modes&&typeof p.modes==='object')MODE_LIST.forEach(function(m){
+    var q=p.modes[m[0]];if(!q||typeof q!=='object')return;var d=o.modes[m[0]];
+    d.min=num(q.min,d.min);d.max=num(q.max,d.max);if(d.min>d.max){var t=d.min;d.min=d.max;d.max=t;}
+    d.pct=Math.min(20,Math.max(0,num(q.pct,d.pct)));
+    var sn=parseInt(q.sens,10);d.sens=(sn===1||sn===-1||sn===0)?sn:d.sens;
+  });
+  o.mode=MODE_LIST.some(function(m){return m[0]===p.mode;})?p.mode:'seche';
   return o;
 }
 function dayHasData(d){if(!d)return false;if(d.steps||d.stepKcal||d.weight||(d.bike&&(d.bike.km||d.bike.kcal))||(d.ex&&d.ex.length))return true;return SLOTS.some(function(s){return d.meals&&d.meals[s[0]]&&d.meals[s[0]].length;});}
@@ -559,7 +576,14 @@ function weightFor(key){
   var keys=Object.keys(S.days).filter(function(k){return k<=key&&S.days[k].weight;}).sort();
   return keys.length?S.days[keys[keys.length-1]].weight:S.profile.weight;
 }
-function bmrFor(w){var p=S.profile;return 10*w+6.25*p.height-5*p.age+(p.sex==='f'?-161:5);}
+function bmrFor(w){return 10*w+6.25*S.profile.height+5;} /* Mifflin-St Jeor sans l'âge, constante homme */
+function tefOf(m){return 0.25*4*m[1]+0.075*4*m[2]+0.02*9*m[3];} /* digestion : protéines 25 %, glucides 7,5 %, lipides 2 % de leurs kcal */
+function curMode(){var p=S.profile;return p.modes[p.mode]||p.modes.seche;}
+function modeLabel(k){return MODE_LIST.filter(function(m){return m[0]===k;})[0][1];}
+function tgt(){var m=curMode();return {min:Math.min(m.min,m.max),max:Math.max(m.min,m.max)};}
+function zoneTxt(){var t=tgt();return sgn(-t.max)+' à '+sgn(-t.min);}
+function zoneCol(def){var t=tgt();if(def>t.max)return 'var(--bad)';if(def>=t.min)return 'var(--good)';return (S.profile.mode==='seche'&&def>=0)?'var(--accent)':'var(--warn)';}
+function zoneCls(def){var t=tgt();if(def>t.max)return 'c-bad';if(def>=t.min)return 'c-good';return (S.profile.mode==='seche'&&def>0)?'':'c-warn';}
 function stepKm(steps){return steps*S.profile.height*0.415/100000;}
 /* ---------- bilans de période ---------- */
 var PERIODS=[['sem','Semaine'],['mois','Mois'],['trim','Trimestre'],['sem6','Semestre'],['an','Année']];
@@ -604,20 +628,20 @@ function perChart(st,r){
   var vals=groups.filter(function(g){return g.v!==null;});
   if(vals.length<2)return '';
   /* Axe en bilan (mangé − dépensé) : déficit sous 0, surplus au-dessus */
-  var p=S.profile,W=320,H=130,pl=38,pr=6,pt=8,pb=20;
+  var t=tgt(),W=320,H=130,pl=38,pr=6,pt=8,pb=20;
   var bals=vals.map(function(g){return -g.v;});
-  var mx=Math.max(150,Math.max.apply(null,bals)),mn=Math.min(-(p.defMax+300),Math.min.apply(null,bals));
+  var mx=Math.max(150,-t.min+300,Math.max.apply(null,bals)),mn=Math.min(-(Math.max(t.max,0)+300),Math.min.apply(null,bals));
   function Y(v){return pt+(mx-v)/(mx-mn)*(H-pt-pb);}
   var bw=(W-pl-pr)/groups.length,svg='';
-  svg+='<rect x="'+pl+'" y="'+Y(-p.defMin)+'" width="'+(W-pl-pr)+'" height="'+(Y(-p.defMax)-Y(-p.defMin))+'" fill="var(--zone)"/>';
-  [0,-p.defMin,-p.defMax].forEach(function(v){svg+='<line x1="'+pl+'" x2="'+(W-pr)+'" y1="'+Y(v)+'" y2="'+Y(v)+'" stroke="var(--line)" stroke-width="'+(v===0?1.5:1)+'"/><text x="'+(pl-4)+'" y="'+(Y(v)+4)+'" text-anchor="end" font-size="10" fill="var(--muted)">'+sgn(v)+'</text>';});
+  svg+='<rect x="'+pl+'" y="'+Y(-t.min)+'" width="'+(W-pl-pr)+'" height="'+(Y(-t.max)-Y(-t.min))+'" fill="var(--zone)"/>';
+  [0,-t.min,-t.max].forEach(function(v){svg+='<line x1="'+pl+'" x2="'+(W-pr)+'" y1="'+Y(v)+'" y2="'+Y(v)+'" stroke="var(--line)" stroke-width="'+(v===0?1.5:1)+'"/><text x="'+(pl-4)+'" y="'+(Y(v)+4)+'" text-anchor="end" font-size="10" fill="var(--muted)">'+sgn(v)+'</text>';});
   var step=Math.ceil(groups.length/8);
   groups.forEach(function(g,i){var x=pl+i*bw+bw*0.15,w=Math.max(2,bw*0.7);
-    if(g.v!==null){var y0=Y(0),y1=Y(-g.v),col=g.v>p.defMax?'var(--bad)':g.v>=p.defMin?'var(--good)':g.v>=0?'var(--accent)':'var(--warn)';
+    if(g.v!==null){var y0=Y(0),y1=Y(-g.v),col=zoneCol(g.v);
       svg+='<rect data-bal="'+Math.round(-g.v)+'" x="'+x.toFixed(1)+'" y="'+Math.min(y0,y1).toFixed(1)+'" width="'+w.toFixed(1)+'" height="'+Math.max(1,Math.abs(y1-y0)).toFixed(1)+'" rx="2" fill="'+col+'"/>';}
     if(i%step===0)svg+='<text x="'+(pl+i*bw+bw/2).toFixed(1)+'" y="'+(H-6)+'" text-anchor="middle" font-size="10" fill="var(--muted)">'+esc(g.lbl)+'</text>';});
   return '<svg class="spark" viewBox="0 0 '+W+' '+H+'" role="img" aria-label="Bilan calorique '+(r.type==='sem'||r.type==='mois'?'par jour':'moyen par semaine')+'">'+svg+'</svg>'+
-    '<div class="small muted">'+(r.type==='sem'||r.type==='mois'?'Bilan par jour':'Bilan moyen par jour, semaine par semaine')+' : sous 0 = déficit, au-dessus = surplus. Zone verte : ta cible ('+sgn(-p.defMin)+' à '+sgn(-p.defMax)+' kcal).</div>';
+    '<div class="small muted">'+(r.type==='sem'||r.type==='mois'?'Bilan par jour':'Bilan moyen par jour, semaine par semaine')+' : sous 0 = déficit, au-dessus = surplus. Zone verte : ta cible ('+zoneTxt()+' kcal).</div>';
 }
 function vPeriod(){
   var r=periodRange(PER.type,PER.off),st=periodStats(r),p=S.profile;
@@ -651,26 +675,33 @@ function vPeriod(){
 }
 function compute(key){
   var d=peek(key)||newDay(key), w=weightFor(key), p=S.profile;
-  var base=p.baseFix?p.baseFix:bmrFor(w)*1.2;
+  var base=p.baseFix?p.baseFix:bmrFor(w)*LIFE;
   var walkEst=stepKm(d.steps)*w*0.5;
   var walk=(d.stepKcal!==null&&d.stepKcal!==undefined)?d.stepKcal:walkEst;
   var bikeEst=d.bike.km*w*BIKE_KCAL_KG_KM;
   var bike=(d.bike.kcal!==null&&d.bike.kcal!==undefined)?d.bike.kcal:bikeEst;
   var ex=d.ex.reduce(function(a,e){return a+exKcal(e,w);},0);
-  var out=base+walk+bike+ex;
   var slots={},all=[];
   SLOTS.forEach(function(s){slots[s[0]]=sumItems(d.meals[s[0]]);all=all.concat(d.meals[s[0]]);});
   var tot=sumItems(all);
-  return {d:d,w:w,base:base,walk:walk,walkEst:walkEst,bike:bike,bikeEst:bikeEst,ex:ex,out:out,inK:tot[0],mac:tot,slots:slots,bal:tot[0]-out,deficit:out-tot[0],has:all.length>0,mealsFull:d.meals.midi.length>0&&d.meals.soir.length>0};
+  var tef=p.tefInBase?0:tefOf(tot);
+  var out=base+walk+bike+ex+tef;
+  var m=curMode(), inK=tot[0]*(1+m.sens*m.pct/100);
+  return {d:d,w:w,base:base,walk:walk,walkEst:walkEst,bike:bike,bikeEst:bikeEst,ex:ex,tef:tef,out:out,inRaw:tot[0],inK:inK,margin:inK-tot[0],mac:tot,slots:slots,bal:inK-out,deficit:out-inK,has:all.length>0,mealsFull:d.meals.midi.length>0&&d.meals.soir.length>0};
 }
 function status(c,key){
   var p=S.profile, today=key===todayKey(), fut=key>todayKey();
   if(!c.has)return {cls:'neutral',t:fut?'Aucun repas prévu':'Aucun repas saisi',h:fut?"Prépare tes repas à l'avance dans l'onglet Repas : le bilan prévisionnel s'affichera ici.":today?"Ajoute tes repas dans l'onglet Repas pour voir ton bilan.":"Aucun repas n'a été saisi ce jour-là."};
-  var def=c.deficit;
-  if(def>p.defMax)return {cls:'bad',t:'Déficit trop fort',h:"Au-delà de "+fmt(p.defMax)+" kcal, tu risques de puiser dans ton muscle. Ajoute une collation protéinée, par exemple un fromage blanc."};
-  if(def>=p.defMin)return {cls:'good',t:'Dans ta cible',h:"Déficit entre "+fmt(p.defMin)+" et "+fmt(p.defMax)+" kcal : rythme solide, muscle protégé."};
-  if(def>0)return {cls:'neutral',t:'Déficit léger',h:"Tu perds quand même du gras, juste plus lentement que ta cible."};
-  return {cls:'warn',t:'Surplus calorique',h:"Tu as mangé plus que tu n'as dépensé. Une journée isolée ne change rien : c'est la tendance de la semaine qui compte."};
+  var def=c.deficit, t=tgt(), mk=p.mode, z=zoneTxt()+' kcal';
+  if(mk==='seche'){
+    if(def>t.max)return {cls:'bad',t:'Déficit trop fort',h:"Au-delà de "+fmt(t.max)+" kcal, tu risques de puiser dans ton muscle. Ajoute une collation protéinée, par exemple un fromage blanc."};
+    if(def>=t.min)return {cls:'good',t:'Dans ta cible',h:"Déficit entre "+fmt(t.min)+" et "+fmt(t.max)+" kcal : rythme solide, muscle protégé."};
+    if(def>0)return {cls:'neutral',t:'Déficit léger',h:"Tu perds quand même du gras, juste plus lentement que ta cible."};
+    return {cls:'warn',t:'Surplus calorique',h:"Tu as mangé plus que tu n'as dépensé. Une journée isolée ne change rien : c'est la tendance de la semaine qui compte."};
+  }
+  if(def>t.max)return {cls:'bad',t:mk==='maintien'?'Trop sous le maintien':'Surplus insuffisant',h:mk==='maintien'?"Tu es en déficit au-delà de ta tolérance de maintien. Ajoute un repas ou une collation.":"Ton surplus est en dessous de ta cible ("+z+"). Ajoute une collation pour nourrir la prise de masse."};
+  if(def>=t.min)return {cls:'good',t:'Dans ta cible',h:"Bilan entre "+z+" : "+(mk==='maintien'?"poids stable.":"surplus maîtrisé, prise de masse propre.")};
+  return {cls:'warn',t:mk==='maintien'?'Au-dessus du maintien':'Surplus trop fort',h:mk==='maintien'?"Tu as mangé plus que ta tolérance de maintien. Une journée isolée ne change rien.":"Ton surplus dépasse la cible ("+z+") : au-delà, tu stockes surtout du gras."};
 }
 
 /* ---------- formatting ---------- */
@@ -700,22 +731,22 @@ function cap(s){return s.charAt(0).toUpperCase()+s.slice(1);}
 function sgn(v){v=Math.round(v);return (v<0?'−':v>0?'+':'')+fmt(Math.abs(v));}
 function gauge(def){
   /* Axe en bilan (mangé − dépensé) : déficit à gauche (négatif), surplus à droite (positif) */
-  var p=S.profile, lo=-Math.max(2000,p.defMax+500), hi=500, span=hi-lo, b=-def;
+  var t=tgt(), lo=S.profile.mode==='seche'?-Math.max(2000,Math.max(t.max,0)+500):-1000, hi=Math.max(500,-t.min+300), span=hi-lo, b=-def;
   function x(v){return ((Math.min(hi,Math.max(lo,v))-lo)/span*100).toFixed(2)+'%';}
-  var ticks=[lo,-p.defMax,-p.defMin,0,hi];
+  var ticks=[];[-t.max,-t.min,0,lo,hi].forEach(function(v){if(ticks.every(function(u){return Math.abs(u-v)/span>=0.14;}))ticks.push(v);});
   return '<div class="gauge" aria-label="Position du bilan par rapport à la cible"><div class="gwrap"><div class="gtrack">'+
-    '<div class="gzone" style="left:'+x(-p.defMax)+';width:calc('+x(-p.defMin)+' - '+x(-p.defMax)+')"></div>'+
+    '<div class="gzone" style="left:'+x(-t.max)+';width:calc('+x(-t.min)+' - '+x(-t.max)+')"></div>'+
     '<div class="gzero" style="left:'+x(0)+'"></div></div>'+
     '<div class="gmark" data-bal="'+Math.round(b)+'" style="left:'+x(b)+'"></div></div>'+
     '<div class="gticks">'+ticks.map(function(t){return '<span style="left:'+x(t)+'">'+sgn(t)+'</span>';}).join('')+'</div>'+
-    '<div class="small muted">Gauche = déficit (−), droite = surplus (+). Zone verte : ta cible ('+sgn(-p.defMin)+' à '+sgn(-p.defMax)+' kcal).</div></div>';
+    '<div class="small muted">Gauche = déficit (−), droite = surplus (+). Zone verte : ta cible ('+zoneTxt()+' kcal).</div></div>';
 }
 function vBilan(){
   var c=compute(S.key), st=status(c,S.key), today=S.key===todayKey(), p=S.profile;
   var defi=c.deficit, big=c.has?fmt(Math.abs(defi)):'—', lbl=c.has?(defi>=0?'de déficit':'de surplus'):'';
   var mx=Math.max(c.inK,c.out,1);
   var fut=S.key>todayKey();
-  var h='<section class="hero"><div class="eyebrow">'+(fut?'Bilan prévisionnel':'Bilan du jour'+(today?' · en cours':''))+'</div>'+
+  var h='<section class="hero"><div class="seg modeseg" role="group" aria-label="Mode">'+MODE_LIST.map(function(m){return '<button data-act="mode" data-v="'+m[0]+'" class="'+(p.mode===m[0]?'on':'')+'">'+m[1]+'</button>';}).join('')+'</div><div class="eyebrow">'+(fut?'Bilan prévisionnel':'Bilan du jour'+(today?' · en cours':''))+'</div>'+
     '<div class="big"><span class="n num">'+big+'</span>'+(c.has?'<span class="u">kcal</span><span class="lbl">'+lbl+'</span>':'')+'</div>'+
     '<span class="pill '+st.cls+'">'+esc(st.t)+'</span><p class="hint">'+esc(st.h)+'</p>'+
     (c.has?gauge(defi):'')+
@@ -723,11 +754,11 @@ function vBilan(){
     '<div class="ioline"><span>Dépensé</span><div class="iobar"><i style="width:'+(c.out/mx*100)+'%;background:var(--accent)"></i></div><span class="v">'+fmt(c.out)+' kcal</span></div></div>'+
     (c.has&&defi>0?'<div class="small muted">Soit environ <b class="num" style="color:var(--ink)">'+fmt(defi/7.7)+' g de gras</b> en moins (7 700 kcal par kilo).</div>':'')+
     '</section>';
-  if(c.has&&c.inK<1500&&((!today&&!fut)||c.mealsFull))h+='<div class="note bad">Apport sous 1 500 kcal : c\'est le minimum qu\'on s\'était fixé. En dessous, tu risques de reprendre le chemin du régime à 500 kcal.</div>';
+  if(c.has&&c.inRaw<1500&&((!today&&!fut)||c.mealsFull))h+='<div class="note bad">Apport sous 1 500 kcal : c\'est le minimum qu\'on s\'était fixé. En dessous, tu risques de reprendre le chemin du régime à 500 kcal.</div>';
   h+='<section class="card"><div class="cardhead"><h2>Dépense</h2><span class="v num">'+fmt(c.out)+' kcal</span></div><div class="rows">'+
-    row(p.baseFix?'En existant (valeur fixée)':'Métabolisme et vie quotidienne',c.base)+row('Marche ('+fmt(c.d.steps)+' pas)'+(c.d.stepKcal!==null?' · Santé':''),c.walk)+row('Vélo d\'appartement',c.bike)+row('Renforcement',c.ex)+'</div></section>';
+    row(p.baseFix?'En existant (valeur fixée)':'Vie quotidienne (hors digestion)',c.base)+(p.tefInBase?'':row('Digestion (calculée sur tes macros)',c.tef))+row('Marche ('+fmt(c.d.steps)+' pas)'+(c.d.stepKcal!==null?' · Santé':''),c.walk)+row('Vélo d\'appartement',c.bike)+row('Renforcement',c.ex)+'</div></section>';
   h+='<section class="card"><div class="cardhead"><h2>Apport</h2><span class="v num">'+fmt(c.inK)+' kcal</span></div><div class="rows">'+
-    SLOTS.map(function(s){return row(s[1],c.slots[s[0]][0]);}).join('')+'</div>';
+    SLOTS.map(function(s){return row(s[1],c.slots[s[0]][0]);}).join('')+(Math.abs(c.margin)>=0.5?'<div class="row"><span>'+esc('Marge du mode '+modeLabel(p.mode)+' ('+(curMode().sens>0?'+':'−')+fmt1(curMode().pct)+' %)')+'</span><span class="v">'+sgn(c.margin)+' kcal</span></div>':'')+'</div>';
   if(c.has){
     h+='<div class="stack" style="gap:10px">'+
       macro('Protéines',c.mac[1],p.protMin,p.protMax,'Cible '+fmt(p.protMin)+' à '+fmt(p.protMax)+' g')+
@@ -820,8 +851,8 @@ function vHisto(){
   h+='<section class="card"><h2>Jours enregistrés</h2>';
   if(!keys.length)h+='<div class="empty">Ton historique apparaîtra ici dès ta première journée saisie.</div>';
   else h+='<div>'+keys.slice(0,60).map(function(k){
-    var c=compute(k), cls=!c.has?'':c.deficit>p.defMax?'c-bad':c.deficit>=p.defMin?'c-good':c.deficit>0?'':'c-warn';
-    var w=c.has?Math.min(100,Math.max(0,c.deficit)/Math.max(2000,p.defMax+500)*100):0;
+    var c=compute(k), cls=!c.has?'':zoneCls(c.deficit);
+    var w=c.has?Math.min(100,Math.abs(c.deficit)/Math.max(2000,Math.abs(tgt().max)+500)*100):0;
     var col=cls==='c-bad'?'var(--bad)':cls==='c-good'?'var(--good)':cls==='c-warn'?'var(--warn)':'var(--accent)';
     return '<button class="hrow" data-act="goto" data-k="'+k+'"><span class="dt">'+esc(cap(label(k,{weekday:'short',day:'numeric',month:'short'})))+'</span>'+
       '<span class="bl '+cls+'">'+(c.has?sgn(-c.deficit)+' kcal':'repas non saisis')+'</span>'+
@@ -851,22 +882,31 @@ function spark(keys){
 function vProfil(){
   var p=S.profile, w=weightFor(todayKey());
   function f(id,lbl,k,step){return '<label class="f">'+lbl+' <input type="number" id="p-'+id+'" data-f="p.'+k+'" inputmode="decimal" step="'+(step||1)+'" value="'+p[k]+'"></label>';}
-  var h='<section class="card"><h2>Mon profil</h2><div class="grid2">'+f('age','Âge','age')+f('height','Taille (cm)','height')+f('weight','Poids de départ (kg)','weight',0.1)+
-    '<label class="f">Sexe <select id="p-sex" data-f="p.sex"><option value="h"'+(p.sex==='h'?' selected':'')+'>Homme</option><option value="f"'+(p.sex==='f'?' selected':'')+'>Femme</option></select></label></div>'+
+  var m=curMode();
+  var h='<section class="card"><h2>Mon profil</h2><div class="grid2">'+f('height','Taille (cm)','height')+f('weight','Poids de départ (kg)','weight',0.1)+'</div>'+
     '<div class="calc"><span>Métabolisme de base à '+fmt1(w)+' kg</span><b data-live="bmr"></b></div>'+
     '<div class="calc"><span>Dépense en existant calculée</span><b data-live="baseAuto"></b></div>'+
     '<label class="f">Dépense en existant fixée (kcal) <input type="number" id="p-basefix" data-f="p.baseFix" inputmode="numeric" step="10" min="0" placeholder="vide = calcul automatique" value="'+(p.baseFix||'')+'"></label>'+
     '<div class="calc"><span>Valeur utilisée dans tes bilans</span><b data-live="base"></b></div>'+
+    '<label class="chk"><input type="checkbox" id="p-tefinbase" data-f="pt.tefInBase"'+(p.tefInBase?' checked':'')+'> Ma dépense fixée contient déjà la digestion (désactive le calcul de la digestion)</label>'+
     '<div class="small muted">Une valeur fixée est prudente, mais elle ne baisse pas avec ton poids. Laisse le champ vide pour revenir au calcul automatique.</div></section>';
-  h+='<section class="card"><h2>Mes cibles</h2><div class="grid2">'+f('defmin','Déficit mini (kcal)','defMin',50)+f('defmax','Déficit maxi (kcal)','defMax',50)+
+  h+='<section class="card"><h2>Mon mode</h2><div class="seg modeseg" role="group" aria-label="Mode">'+MODE_LIST.map(function(x){return '<button data-act="mode" data-v="'+x[0]+'" class="'+(p.mode===x[0]?'on':'')+'">'+x[1]+'</button>';}).join('')+'</div>'+
+    '<div class="small muted">Mode actif : '+esc(modeLabel(p.mode))+'. Les réglages ci-dessous ne concernent que ce mode.</div><div class="grid2">'+
+    '<label class="f">Écart mini (kcal) <input type="number" id="pm-min" data-f="pm.min" inputmode="numeric" step="50" value="'+m.min+'"></label>'+
+    '<label class="f">Écart maxi (kcal) <input type="number" id="pm-max" data-f="pm.max" inputmode="numeric" step="50" value="'+m.max+'"></label>'+
+    '<label class="f">Marge (%) <input type="number" id="pm-pct" data-f="pm.pct" inputmode="decimal" step="0.5" min="0" max="20" value="'+m.pct+'"></label>'+
+    '<label class="f">Sens de la marge <select id="pm-sens" data-f="pm.sens"><option value="1"'+(m.sens===1?' selected':'')+'>Plus de kcal mangées</option><option value="-1"'+(m.sens===-1?' selected':'')+'>Moins de kcal mangées</option><option value="0"'+(m.sens===0?' selected':'')+'>Aucune marge</option></select></label></div>'+
+    '<div class="small muted">Écart : + = déficit, − = surplus (par exemple 500 pour perdre, −300 pour gagner). La marge s\'applique aux kcal mangées de tous tes bilans : en sèche, compter plus ; en prise de masse, compter moins, pour que ton bilan affiché soit toujours prudent.</div></section>';
+  h+='<section class="card"><h2>Mes cibles</h2><div class="grid2">'+
     f('protmin','Protéines mini (g)','protMin')+f('protmax','Protéines maxi (g)','protMax')+f('floor','Poids plancher (kg)','floor',0.5)+'</div>'+
-    '<div class="small muted">Garde un déficit maximum de 1 500 kcal : au-delà, la perte de muscle et l\'effet yoyo reviennent.</div></section>';
+    '<div class="small muted">En sèche, garde un déficit maximum de 1 500 kcal : au-delà, la perte de muscle et l\'effet yoyo reviennent.</div></section>';
   h+='<section class="card"><h2>Mes repas types</h2>'+(p.templates.length?'<div class="rows">'+p.templates.map(function(t,i){var s=sumItems(t.items);return '<div class="row"><span>'+esc(t.n)+' <span class="muted small">· '+fmt(s[0])+' kcal, '+fmt(s[1])+' g de protéines</span></span><button class="x" data-act="del-tpl" data-i="'+i+'" aria-label="Supprimer '+esc(t.n)+'">×</button></div>';}).join('')+'</div>':'<div class="empty">Aucun. Dans l\'onglet Repas, « Enregistrer comme repas type » sous un repas rempli.</div>')+'</section>';
   h+='<section class="card"><h2>Mes aliments enregistrés</h2>'+(p.customFoods.length?'<div class="rows">'+p.customFoods.map(function(f,i){return '<div class="row"><span>'+esc(f.n)+' <span class="muted small">· '+fmt(f.v[0])+' kcal '+(f.u==='g'?'/ 100 g':'/ portion')+'</span></span><button class="x" data-act="del-food" data-i="'+i+'" aria-label="Supprimer '+esc(f.n)+'">×</button></div>';}).join('')+'</div>':'<div class="empty">Aucun. Scanne une étiquette dans Repas, puis + Aliment et Personnalisé.</div>')+'</section>';
   h+='<section class="card"><h2>Mon programme maison</h2>'+(p.program.length?'<div class="rows">'+p.program.map(function(e){var x=exoOf(e);return '<div class="row"><span>'+esc(x.n)+' <span class="muted small">· '+fmt(e.s)+' × '+fmt(e.r)+(x.iso?' s':'')+(e.load?' + '+fmt1(e.load)+' kg':'')+'</span></span><span class="v">'+fmt1(exKcal(e,w))+' kcal</span></div>';}).join('')+'</div>':'<div class="empty">Aucun programme enregistré.</div>')+
     '<div class="small muted">Pour le modifier : ajuste tes exercices dans l\'onglet Sport puis « Enregistrer comme programme ».</div></section>';
   h+='<section class="card"><h2>Comment c\'est calculé</h2>'+
-    '<details><summary>Dépense</summary><p>En existant : la valeur que tu as fixée, sinon la formule de Mifflin-St Jeor multipliée par 1,2 pour la vie quotidienne et la digestion. Marche : longueur de pas estimée à 41,5 % de ta taille, puis 0,5 kcal par kilo et par km. Si tu saisis les kcal de Santé, elles remplacent cette estimation. Vélo : 0,33 kcal par kilo de poids du corps et par km, soit environ 28 kcal/km à 85 kg. Les kcal affichées par ton vélo, si tu les saisis, remplacent ce calcul. Renforcement : calcul aux répétitions. Pour chaque répétition, le travail vaut la part de ton poids du corps déplacée (plus la charge éventuelle) × l\'amplitude du mouvement × la gravité, converti en calories avec un rendement musculaire de 20 % et majoré de 30 % pour la descente et le gainage. Le gainage, sans répétitions, se compte à la seconde de maintien. Dans tous les cas, sans compter ce que tu aurais brûlé au repos.</p></details>'+
+    '<details><summary>Dépense</summary><p>En existant : la valeur que tu as fixée, sinon 10 × poids + 6,25 × taille + 5 (formule de Mifflin-St Jeor sans l\'âge) multipliée par 1,1 pour la vie quotidienne, digestion exclue. Digestion : calculée à part d\'après tes macros, soit 25 % des kcal des protéines, 7,5 % des glucides et 2 % des lipides (milieux des fourchettes de la littérature), sauf si tu as coché que ta dépense fixée la contient déjà. Marche : longueur de pas estimée à 41,5 % de ta taille, puis 0,5 kcal par kilo et par km. Si tu saisis les kcal de Santé, elles remplacent cette estimation. Vélo : 0,33 kcal par kilo de poids du corps et par km, soit environ 28 kcal/km à 85 kg. Les kcal affichées par ton vélo, si tu les saisis, remplacent ce calcul. Renforcement : calcul aux répétitions. Pour chaque répétition, le travail vaut la part de ton poids du corps déplacée (plus la charge éventuelle) × l\'amplitude du mouvement × la gravité, converti en calories avec un rendement musculaire de 20 % et majoré de 30 % pour la descente et le gainage. Le gainage, sans répétitions, se compte à la seconde de maintien. Dans tous les cas, sans compter ce que tu aurais brûlé au repos.</p></details>'+
+    '<details><summary>Modes et marge</summary><p>Chaque mode (sèche, maintien, masse maîtrisée, prise de masse) a son écart visé et sa marge. La marge corrige les kcal mangées de tous les bilans : en sèche, +5 % par défaut (ton déficit affiché est inférieur au réel) ; en prise de masse, −5 % (ton surplus affiché est inférieur au réel). Elle ne touche ni la dépense, ni les macros affichées. Elle s\'ajoute à tes marges par repas, déjà comprises dans les valeurs que tu saisis.</p></details>'+
     '<details><summary>Apport</summary><p>Valeurs moyennes pour 100 g, ou par pièce pour les produits unitaires. Pâtes, riz, lentilles et poulet se pèsent crus. Pour un produit avec étiquette, l\'onglet Personnalisé est plus précis.</p></details>'+
     '<details><summary>Limites</summary><p>Ce sont des estimations, à ±10 % selon les personnes. Le vrai juge reste ta balance sur plusieurs semaines : si tu perds environ 1 kg par semaine, les réglages sont bons.</p></details></section>';
   h+='<section class="card"><h2>Sauvegarde</h2>'+
@@ -881,7 +921,7 @@ function vProfil(){
 function live(){
   var c=compute(S.key), d=c.d, m={};
   SLOTS.forEach(function(s){m['slot-'+s[0]]=fmt(c.slots[s[0]][0])+' kcal';d.meals[s[0]].forEach(function(it,i){m['item-'+s[0]+'-'+i]=fmt(itemVals(it)[0]);});});
-  m.dayIn=fmt(c.inK)+' kcal · '+fmt(c.mac[1])+' g prot.';
+  m.dayIn=fmt(c.inRaw)+' kcal · '+fmt(c.mac[1])+' g prot.';
   m.walkSrc=d.stepKcal!==null?'Valeur de Santé (estimation : '+fmt(c.walkEst)+')':fmt1(stepKm(d.steps))+' km estimés';
   m.walkKcal=fmt(c.walk)+' kcal';
   m.bikeSpd=(d.bike.kcal!==null&&d.bike.kcal!==undefined)?'Valeur saisie (estimation : '+fmt(c.bikeEst)+')':fmt1(d.bike.km)+' km × '+fmt1(c.w*BIKE_KCAL_KG_KM)+' kcal/km';
@@ -889,7 +929,7 @@ function live(){
   d.ex.forEach(function(e,i){var x=exoOf(e),u=exUnit(e,c.w);m['ex-'+i]=fmt1(exKcal(e,c.w))+' kcal';m['exd-'+i]=x.iso?fmt(exCount(e))+' s de maintien × '+fmt1(u*60)+' kcal/min':fmt(exCount(e))+' répétitions × '+(Math.round(u*100)/100).toLocaleString('fr-FR')+' kcal';});
   m.exTot=fmt(c.ex)+' kcal';
   m.sportTot=fmt(c.walk+c.bike+c.ex)+' kcal';
-  var w=weightFor(todayKey());m.bmr=fmt(bmrFor(w))+' kcal';m.baseAuto=fmt(bmrFor(w)*1.2)+' kcal';m.base=fmt(S.profile.baseFix||bmrFor(w)*1.2)+' kcal'+(S.profile.baseFix?' (fixée)':'');
+  var w=weightFor(todayKey());m.bmr=fmt(bmrFor(w))+' kcal';m.baseAuto=fmt(bmrFor(w)*LIFE)+' kcal';m.base=fmt(S.profile.baseFix||bmrFor(w)*LIFE)+' kcal'+(S.profile.baseFix?' (fixée)':'');
   view.querySelectorAll('[data-live]').forEach(function(el){var k=el.dataset.live;if(m[k]!==undefined)el.textContent=m[k];});
 }
 
@@ -910,6 +950,15 @@ function parsePaste(txt){
 
 view.addEventListener('input',function(e){
   var t=e.target, f=t.dataset.f;if(!f)return;
+  if(f.indexOf('pm.')===0){
+    var mm=curMode(),mk2=f.slice(3);
+    if(mk2==='sens'){var sv=parseInt(t.value,10);if(sv===1||sv===-1||sv===0)mm.sens=sv;}
+    else if(t.value!==''&&isFinite(parseFloat(t.value))){var nv=num(t.value);
+      if(mk2==='pct')mm.pct=Math.min(20,Math.max(0,nv));else mm[mk2]=nv;}
+    if(mm.min>mm.max&&(mk2!=='min'&&mk2!=='max')){var sw=mm.min;mm.min=mm.max;mm.max=sw;}
+    touch('profile');live();return;
+  }
+  if(f.indexOf('pt.')===0){S.profile[f.slice(3)]=!!t.checked;touch('profile');live();return;}
   if(f.indexOf('p.')===0){
     var k=f.slice(2);
     if(k==='sex')S.profile.sex=t.value;
@@ -955,6 +1004,7 @@ view.addEventListener('click',function(e){
     return;
   }
   if(a==='goto'){S.key=b.dataset.k;S.tab='bilan';render();window.scrollTo(0,0);return;}
+  if(a==='mode'){if(MODE_LIST.some(function(m){return m[0]===b.dataset.v;})){S.profile.mode=b.dataset.v;touch('profile');render();toast('Mode : '+modeLabel(S.profile.mode));}return;}
   if(a==='per'){PER.type=b.dataset.v;PER.off=0;render();return;}
   if(a==='per-nav'){PER.off=Math.min(0,PER.off+(+b.dataset.v));render();return;}
   if(a==='del-tpl'){var t=S.profile.templates[+b.dataset.i];if(!t)return;

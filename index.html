@@ -299,12 +299,13 @@ textarea{resize:vertical}
       <div class="btns"><button class="btn primary" id="eSave">Enregistrer</button><button class="btn" id="eDel">Supprimer</button></div>
     </div>
     <div id="paneQuick" class="stack" hidden>
-      <p class="hint">Tu as déjà pesé et calculé ton repas ? Saisis juste son nom et ses calories, les protéines si tu les connais.</p>
+      <p class="hint">Tu as déjà pesé et calculé ton repas ? Saisis juste son nom et ses calories, les protéines et les fibres si tu les connais.</p>
       <label class="f">Nom du repas <input type="text" id="qName" placeholder="Ex. : quiche jambon maison (1/6)" autocomplete="off"></label>
       <div class="grid2">
         <label class="f">Calories (kcal) <input type="number" id="qKcal" inputmode="decimal" min="0"></label>
         <label class="f">Protéines (g) <input type="number" id="qP" inputmode="decimal" min="0" placeholder="facultatif"></label>
       </div>
+      <label class="f">Fibres (g) <input type="number" id="qF" inputmode="decimal" min="0" placeholder="facultatif"></label>
       <details class="method" id="qMore"><summary><b>Glucides et lipides</b><span class="muted small">facultatif</span></summary>
         <div class="grid2">
           <label class="f">Glucides (g) <input type="number" id="qG" inputmode="decimal" min="0"></label>
@@ -435,7 +436,7 @@ function normEx(e){
 }
 var DATE_RE=/^\d{4}-\d{2}-\d{2}$/;
 var LS_KEY='releve-calorique-v1';
-var APP_VERSION='1.12 (écart visé en % de la dépense)';
+var APP_VERSION='1.13 (fibres dans le repas rapide)';
 
 function uid(){return Math.random().toString(36).slice(2,10);}
 function getFood(k){if(FOOD[k])return FOOD[k];var c=(S&&S.profile&&S.profile.customFoods||[]).filter(function(f){return f.k===k;})[0];return c||null;}
@@ -1032,7 +1033,7 @@ view.addEventListener('click',function(e){
 var sheet=document.getElementById('sheet'),scrim=document.getElementById('scrim'),sheetSlot='midi',picked=null;
 function openSheet(slot,tab){
   sheetSlot=slot;picked=null;
-  ['qName','qKcal','qP','qG','qL'].forEach(function(id){document.getElementById(id).value='';});document.getElementById('qSave').checked=false;document.getElementById('qMore').open=false;
+  ['qName','qKcal','qP','qF','qG','qL'].forEach(function(id){document.getElementById(id).value='';});document.getElementById('qSave').checked=false;document.getElementById('qMore').open=false;
   document.getElementById('sheetTitle').textContent='Ajouter · '+SLOTS.filter(function(s){return s[0]===slot;})[0][1];
   document.getElementById('foodSearch').value='';document.getElementById('pick').hidden=true;
   ['cName','cQty','cKcal','cP','cG','cL','cF'].forEach(function(id){document.getElementById(id).value='';});
@@ -1389,7 +1390,7 @@ document.getElementById('qAdd').addEventListener('click',function(){
   var n=g('qName').value.trim(), kc=num(g('qKcal').value,NaN);
   if(!n){toast('Donne un nom au repas.');g('qName').focus();return;}
   if(!isFinite(kc)||kc<0){toast('Indique les calories.');g('qKcal').focus();return;}
-  var v=[kc,num(g('qP').value),num(g('qG').value),num(g('qL').value),0], k=null;
+  var v=[kc,num(g('qP').value),num(g('qG').value),num(g('qL').value),num(g('qF').value)], k=null;
   if(g('qSave').checked){
     var prev=S.profile.customFoods.filter(function(f){return f.u==='pc'&&f.quick&&norm(f.n)===norm(n);})[0];
     if(prev){prev.v=v.slice();k=prev.k;}else{k='c_'+uid();S.profile.customFoods.unshift({k:k,n:n,u:'pc',v:v.slice(),custom:true,quick:true});}
@@ -1398,7 +1399,7 @@ document.getElementById('qAdd').addEventListener('click',function(){
   day().meals[sheetSlot].push({id:uid(),k:k,n:n,u:'pc',q:1,v:v});
   touch(S.key);closeSheet();render();toast(n+' ajouté');
 });
-['qName','qKcal','qP','qG','qL'].forEach(function(id){document.getElementById(id).addEventListener('keydown',function(e){if(e.key==='Enter'){e.preventDefault();document.getElementById('qAdd').click();}});});
+['qName','qKcal','qP','qF','qG','qL'].forEach(function(id){document.getElementById(id).addEventListener('keydown',function(e){if(e.key==='Enter'){e.preventDefault();document.getElementById('qAdd').click();}});});
 document.getElementById('sheetTabs').addEventListener('click',function(e){var b=e.target.closest('[data-st]');if(b)setSheetTab(b.dataset.st);});
 document.getElementById('sheetClose').addEventListener('click',closeSheet);
 scrim.addEventListener('click',closeSheet);

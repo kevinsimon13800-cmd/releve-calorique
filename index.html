@@ -294,6 +294,7 @@ textarea{resize:vertical}
         <label class="f">Protéines (g) <input type="number" id="eP" inputmode="decimal" min="0" placeholder="facultatif"></label>
         <label class="f">Glucides (g) <input type="number" id="eG" inputmode="decimal" min="0" placeholder="facultatif"></label>
         <label class="f">Lipides (g) <input type="number" id="eL" inputmode="decimal" min="0" placeholder="facultatif"></label>
+        <label class="f">Fibres (g) <input type="number" id="eF" inputmode="decimal" min="0" placeholder="facultatif"></label>
       </div>
       <div class="calc"><span>Total de ce repas</span><b id="ePreview">0 kcal</b></div>
       <div class="btns"><button class="btn primary" id="eSave">Enregistrer</button><button class="btn" id="eDel">Supprimer</button></div>
@@ -436,7 +437,7 @@ function normEx(e){
 }
 var DATE_RE=/^\d{4}-\d{2}-\d{2}$/;
 var LS_KEY='releve-calorique-v1';
-var APP_VERSION='1.13 (fibres dans le repas rapide)';
+var APP_VERSION='1.14 (fibres modifiables)';
 
 function uid(){return Math.random().toString(36).slice(2,10);}
 function getFood(k){if(FOOD[k])return FOOD[k];var c=(S&&S.profile&&S.profile.customFoods||[]).filter(function(f){return f.k===k;})[0];return c||null;}
@@ -1347,7 +1348,7 @@ $('cCodeGo').addEventListener('click',function(){lookupBarcode($('cCode').value)
 $('cCode').addEventListener('keydown',function(e){if(e.key==='Enter'){e.preventDefault();lookupBarcode($('cCode').value);}});
 /* modification d'un repas déjà saisi (n'importe quel jour) */
 var edit=null;
-function eVals(){return [num($('eKcal').value),num($('eP').value),num($('eG').value),num($('eL').value)];}
+function eVals(){return [num($('eKcal').value),num($('eP').value),num($('eG').value),num($('eL').value),num($('eF').value)];}
 function ePreview(){
   if(!edit)return;var v=eVals(),q=num($('eQty').value),f=edit.u==='g'?q/100:q;
   $('ePreview').textContent=fmt(v[0]*f)+' kcal · '+fmt(v[1]*f)+' g prot.';
@@ -1359,13 +1360,13 @@ function openEdit(slot,i){
   $('eName').value=it.n;$('eQty').value=it.q;$('eSlot').value=slot;
   $('eQtyLbl').textContent=it.u==='g'?'Quantité (g)':'Nombre de portions';
   $('eBasis').textContent=it.u==='g'?'Valeurs pour 100 g':'Valeurs pour 1 portion';
-  [['eKcal',0],['eP',1],['eG',2],['eL',3]].forEach(function(m){var x=it.v[m[1]];$(m[0]).value=x?Math.round(x*10)/10:(m[1]===0?0:'');});
+  [['eKcal',0],['eP',1],['eG',2],['eL',3],['eF',4]].forEach(function(m){var x=it.v[m[1]];$(m[0]).value=x?Math.round(x*10)/10:(m[1]===0?0:'');});
   $('eDel').textContent='Supprimer';$('eDel').dataset.confirm='';
   setSheetTab('edit');ePreview();sheet.hidden=false;scrim.hidden=false;
   setTimeout(function(){$('eKcal').focus();},50);
 }
 function findEdit(){var d=S.days[edit.key];if(!d)return null;var list=d.meals[edit.slot],i=list.map(function(x){return x.id;}).indexOf(edit.id);return i<0?null:{d:d,list:list,i:i};}
-['eQty','eKcal','eP','eG','eL'].forEach(function(id){$(id).addEventListener('input',ePreview);$(id).addEventListener('keydown',function(e){if(e.key==='Enter'){e.preventDefault();$('eSave').click();}});});
+['eQty','eKcal','eP','eG','eL','eF'].forEach(function(id){$(id).addEventListener('input',ePreview);$(id).addEventListener('keydown',function(e){if(e.key==='Enter'){e.preventDefault();$('eSave').click();}});});
 $('eSave').addEventListener('click',function(){
   if(!edit)return;var f=findEdit();if(!f){closeSheet();render();return;}
   var n=$('eName').value.trim(),kc=num($('eKcal').value,NaN),q=num($('eQty').value,NaN);
@@ -1373,7 +1374,7 @@ $('eSave').addEventListener('click',function(){
   if(!isFinite(kc)||kc<0){toast('Indique les calories.');$('eKcal').focus();return;}
   if(!isFinite(q)||q<=0){toast('Indique une quantité supérieure à 0.');$('eQty').focus();return;}
   var it=f.list[f.i],v=eVals();
-  it.n=n;it.q=q;it.v=[v[0],v[1],v[2],v[3],it.v[4]||0];
+  it.n=n;it.q=q;it.v=[v[0],v[1],v[2],v[3],v[4]];
   var ns=$('eSlot').value;if(ns!==edit.slot&&f.d.meals[ns]){f.list.splice(f.i,1);f.d.meals[ns].push(it);}
   touch(edit.key);edit=null;closeSheet();render();toast('Repas modifié');
 });

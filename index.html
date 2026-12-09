@@ -301,6 +301,8 @@ textarea{resize:vertical}
     </div>
     <div id="paneQuick" class="stack" hidden>
       <p class="hint">Tu as déjà pesé et calculé ton repas ? Saisis juste son nom et ses calories, les protéines et les fibres si tu les connais.</p>
+      <label class="f">Coller la ligne de Claude <textarea id="qPaste" rows="2" placeholder="Colle ici la ligne « À saisir dans l'app… » : les champs se remplissent tout seuls"></textarea></label>
+      <button class="btn" id="qPasteBtn" type="button">Coller depuis le presse-papiers</button>
       <label class="f">Nom du repas <input type="text" id="qName" placeholder="Ex. : quiche jambon maison (1/6)" autocomplete="off"></label>
       <div class="grid2">
         <label class="f">Calories (kcal) <input type="number" id="qKcal" inputmode="decimal" min="0"></label>
@@ -437,7 +439,7 @@ function normEx(e){
 }
 var DATE_RE=/^\d{4}-\d{2}-\d{2}$/;
 var LS_KEY='releve-calorique-v1';
-var APP_VERSION='1.14 (fibres modifiables)';
+var APP_VERSION='1.15 (collage de repas)';
 
 function uid(){return Math.random().toString(36).slice(2,10);}
 function getFood(k){if(FOOD[k])return FOOD[k];var c=(S&&S.profile&&S.profile.customFoods||[]).filter(function(f){return f.k===k;})[0];return c||null;}
@@ -1034,7 +1036,7 @@ view.addEventListener('click',function(e){
 var sheet=document.getElementById('sheet'),scrim=document.getElementById('scrim'),sheetSlot='midi',picked=null;
 function openSheet(slot,tab){
   sheetSlot=slot;picked=null;
-  ['qName','qKcal','qP','qF','qG','qL'].forEach(function(id){document.getElementById(id).value='';});document.getElementById('qSave').checked=false;document.getElementById('qMore').open=false;
+  ['qPaste','qName','qKcal','qP','qF','qG','qL'].forEach(function(id){document.getElementById(id).value='';});document.getElementById('qSave').checked=false;document.getElementById('qMore').open=false;
   document.getElementById('sheetTitle').textContent='Ajouter · '+SLOTS.filter(function(s){return s[0]===slot;})[0][1];
   document.getElementById('foodSearch').value='';document.getElementById('pick').hidden=true;
   ['cName','cQty','cKcal','cP','cG','cL','cF'].forEach(function(id){document.getElementById(id).value='';});
@@ -1385,6 +1387,29 @@ $('eDel').addEventListener('click',function(){
   edit=null;closeSheet();render();toast('Repas supprimé');
 });
 
+/* collage d'une ligne « Nom », X kcal, P a / G b / L c, fibres d */
+function parseQuick(t){
+  t=String(t||'').replace(/(\d)[\s\u00a0\u202f](?=\d{3}(?!\d))/g,'$1');var o={},m=t.match(/[«"“]\s*([^»"”]+?)\s*[»"”]/);
+  if(m){o.n=m[1];t=t.replace(m[0],' ');}
+  var N='(\\d+(?:[.,]\\d+)?)',f=function(re){var x=t.match(re);return x?parseFloat(x[1].replace(',','.')):null;};
+  o.kc=f(new RegExp(N+'\\s*kcal','i'));o.p=f(new RegExp('(?:^|[^A-Za-zÀ-ÿ])P\\s*'+N));o.g=f(new RegExp('(?:^|[^A-Za-zÀ-ÿ])G\\s*'+N));o.l=f(new RegExp('(?:^|[^A-Za-zÀ-ÿ])L\\s*'+N));o.f=f(new RegExp('fibres?\\s*:?\\s*'+N,'i'));
+  return o;
+}
+function applyQuick(txt){
+  var o=parseQuick(txt),g=function(id){return document.getElementById(id);};
+  if(o.kc==null&&!o.n){toast('Rien de reconnu dans ce texte.');return false;}
+  if(o.n)g('qName').value=o.n;
+  if(o.kc!=null)g('qKcal').value=o.kc;
+  if(o.p!=null)g('qP').value=o.p;
+  if(o.f!=null)g('qF').value=o.f;
+  if(o.g!=null||o.l!=null){g('qMore').open=true;if(o.g!=null)g('qG').value=o.g;if(o.l!=null)g('qL').value=o.l;}
+  toast('Champs remplis : vérifie puis Ajouter');return true;
+}
+document.getElementById('qPaste').addEventListener('input',function(){if(applyQuick(this.value))this.value='';});
+document.getElementById('qPasteBtn').addEventListener('click',function(){
+  if(navigator.clipboard&&navigator.clipboard.readText){navigator.clipboard.readText().then(applyQuick,function(){toast('Colle le texte dans la case ci-dessus.');document.getElementById('qPaste').focus();});}
+  else{toast('Colle le texte dans la case ci-dessus.');document.getElementById('qPaste').focus();}
+});
 /* repas rapide : nom + kcal + protéines (glucides, lipides facultatifs) */
 document.getElementById('qAdd').addEventListener('click',function(){
   var g=function(id){return document.getElementById(id);};
